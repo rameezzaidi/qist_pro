@@ -1,0 +1,11 @@
+backend/.env
+backend/.secret
+backend/.venv/
+backend/*.db
+__pycache__/
+frontend/node_modules/
+backend/backups/
+*.xlsx
+*.log
+.pytest_cache/
+FIX.bat
