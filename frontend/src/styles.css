@@ -78,7 +78,7 @@ tr.click{cursor:pointer}.empty{text-align:center;color:var(--muted);padding:28px
 .overlay{position:fixed;inset:0;background:rgba(3,5,14,.66);backdrop-filter:blur(5px);display:grid;place-items:center;padding:16px;z-index:20}
 .modal{background:var(--solid);border:1px solid var(--line);border-radius:18px;padding:22px;width:min(520px,100%);max-height:92vh;overflow:auto;box-shadow:0 30px 90px rgba(0,0,0,.45)}
 .modal.wide{width:min(760px,100%)}
-.tabs{display:flex;border:1px solid var(--line);border-radius:11px;padding:3px;gap:3px}
+.tabs{display:flex;flex-wrap:wrap;max-width:100%;border:1px solid var(--line);border-radius:11px;padding:3px;gap:3px}
 .tabs button{background:none;border:0;padding:6px 13px;border-radius:8px;text-transform:capitalize;color:var(--muted)}.tabs button.on{background:var(--violet);color:#fff}
 .calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:7px}.calendar>b{text-align:center;color:var(--muted);font-size:11px;text-transform:uppercase}
 .calendar button{min-height:76px;background:transparent;border:1px solid var(--line);border-radius:11px;padding:7px;text-align:left;display:flex;flex-direction:column;overflow:hidden}

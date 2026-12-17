@@ -33,8 +33,18 @@ def record_down_payment(db, contract: Contract, user: User):
     _receipt(db, payment, contract)
 
 
+def lock(db: Session, contract: Contract):
+    """Row lock (PostgreSQL), then read the balances again so nobody else's payment is overwritten."""
+    if db.get_bind().dialect.name == "sqlite":
+        return  # handled by the single-writer rule in main.py
+    db.execute(select(Contract.id).where(Contract.id == contract.id).with_for_update())
+    for inst in contract.installments:
+        db.refresh(inst)
+
+
 def receive(db: Session, contract: Contract, amount: int, method: str, note: str, user: User) -> Payment:
     """Allocate oldest installment first; its late fee is cleared before its principal."""
+    lock(db, contract)
     if contract.status in CLOSED:
         raise HTTPException(400, f"This contract is {contract.status}.")
     due = outstanding(contract)
@@ -65,6 +75,8 @@ def receive(db: Session, contract: Contract, amount: int, method: str, note: str
 
 
 def void(db: Session, payment: Payment, reason: str):
+    lock(db, payment.contract)
+    db.refresh(payment)
     if payment.voided:
         raise HTTPException(400, "Receipt is already voided.")
     if payment.kind == "down_payment":

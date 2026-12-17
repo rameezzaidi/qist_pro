@@ -1,11 +1,6 @@
 import base64
 import io
-import os
-import tempfile
 from datetime import date, timedelta
-
-os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mkdtemp()}/test.db"
-os.environ["DISABLE_SCHEDULER"] = "1"
 
 import pytest
 from fastapi.testclient import TestClient

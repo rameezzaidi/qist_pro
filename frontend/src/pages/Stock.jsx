@@ -29,7 +29,7 @@ export default function Products() {
           <button className={tab === 'products' ? 'on' : ''} onClick={() => setTab('products')}>Products</button>
           <button className={tab === 'history' ? 'on' : ''} onClick={() => setTab('history')}>Stock history</button>
         </div>
-        {admin && <button className="btn" onClick={() => setModal({ type: 'product', row: { active: true, min_stock: 2 } })}>✚ Product</button>}
+        {admin && <button className="btn" onClick={() => setModal({ type: 'product', row: { active: true, min_stock: 2, warranty_months: 0 } })}>✚ Product</button>}
         {!!rows?.length && <button className="btn" onClick={() => setModal({ type: 'in' })}>⇣ Stock in</button>}
         {!!rows?.length && admin && branches.length > 1 && <button className="btn ghost" onClick={() => setModal({ type: 'transfer' })}>⇄ Transfer</button>}
         {!!rows?.length && admin && <button className="btn ghost" onClick={() => setModal({ type: 'adjust' })}>± Adjust</button>}
