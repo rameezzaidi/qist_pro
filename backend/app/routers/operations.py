@@ -3,7 +3,7 @@ from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, noload, selectinload
 
 from .. import schemas
 from ..config import today
@@ -23,8 +23,9 @@ router = APIRouter(prefix="/api", tags=["operations"])
 
 
 def data_for(db, user, branch_id):
-    contracts = db.scalars(scope(select(Contract), Contract, user, branch_id)).all()
-    pays = db.scalars(scope(select(Payment), Payment, user, branch_id).where(Payment.voided.is_(False), Payment.kind != "opening")).all()
+    contracts = db.scalars(scope(select(Contract), Contract, user, branch_id)
+                           .options(selectinload(Contract.installments), noload(Contract.payments))).all()
+    pays = db.scalars(scope(select(Payment), Payment, user, branch_id).options(noload(Payment.allocations)).where(Payment.voided.is_(False), Payment.kind != "opening")).all()
     return contracts, pays
 
 

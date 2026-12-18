@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, fmtDate, rs } from '../api'
-import { Badge, Card, Form, Head, Loading, Modal, Stat, Table, useApp, useData } from '../ui'
+import { Badge, Card, Form, Head, Loading, Modal, Select2, Stat, Table, useApp, useData } from '../ui'
 
 const opt = { required: false }
 const METHODS = ['cash', 'bank', 'easypaisa', 'jazzcash', 'cheque'].map((m) => [m, m])
 
 export function Closing() {
-  const { user, branches, branch, toast, bq } = useApp()
+  const { user, branches, branch, toast, ask, bq } = useApp()
   const [picked, setPicked] = useState('')
   const id = user.branch_id || picked || branch || branches[0]?.id
   const [rows, reload] = useData('/closings?' + bq)
@@ -16,9 +16,7 @@ export function Closing() {
     <>
       <Head title="Daily Cash Closing" sub="Count the drawer, record the difference and lock the day">
         {!user.branch_id && (
-          <select aria-label="Branch to close" value={id} onChange={(e) => setPicked(e.target.value)}>
-            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select>)}
+          <Select2 label="Branch to close" value={id} onChange={setPicked} options={branches.map((b) => [b.id, b.name])} />)}
       </Head>
       <Today key={id} branchId={Number(id)} onClosed={reload} count={rows?.length} />
       <Card title="Closing history">
@@ -28,7 +26,7 @@ export function Closing() {
           ['Difference', (r) => (r.difference ? <b className="bad">{rs(r.difference)}</b> : 'OK')],
           ['Handed over', (r) => rs(r.handed_over)], ['By', (r) => <>{r.closed_by}<small>{r.note}</small></>],
           ['', (r) => user.role === 'admin' && <button className="btn ghost sm" onClick={async () => {
-            if (!confirm('Reopen this day?')) return
+            if (!await ask('The closing for this day will be removed and the day opens again for entries.', { title: 'Reopen this day?', tone: 'danger', ok: 'Reopen' })) return
             try { await api('/closings/' + r.id, { method: 'DELETE' }); toast('Day reopened'); reload() } catch (e) { toast(e.message, 'err') }
           }}>Reopen</button>]]} />
       </Card>
@@ -112,11 +110,11 @@ function Ledger({ s, onClose }) {
 }
 
 export function Claims() {
-  const { bq, toast } = useApp()
+  const { bq, toast, ask } = useApp()
   const [status, setStatus] = useState('pending')
   const [rows, reload] = useData(`/claims?status=${status}&${bq}`)
   const decide = async (r, approve) => {
-    if (!confirm(approve ? `Have you checked that ${rs(r.amount)} reached your account (ref ${r.reference})?` : 'Reject this payment?')) return
+    if (!await ask(approve ? `Check that ${rs(r.amount)} has reached your account (ref ${r.reference}). A receipt will be created.` : 'The customer will be told the payment was not accepted.', { title: approve ? 'Money received?' : 'Reject this payment?', tone: approve ? 'ok' : 'danger', ok: approve ? 'Yes, received' : 'Reject' })) return
     try { await api(`/claims/${r.id}/decide`, { method: 'POST', body: { approve } }); toast(approve ? 'Receipt created' : 'Rejected') }
     catch (e) { toast(e.message, 'err') }
     reload()

@@ -100,8 +100,10 @@ def world():
         ids["file_id"] = ok(api.get(f"/api/customers/{ids['customer_id']}/files", headers=admin))[0]["id"]
         ok(api.put(f"/api/customers/{ids['customer_id']}/officer", headers=admin, json={"officer_id": users["officer"]}))
         pin = ok(api.post(f"/api/customers/{ids['customer_id']}/portal-pin", headers=admin))["pin"]
-        w["portal"] = {"Authorization": "Bearer " + ok(api.post("/api/portal/login", json={
-            "cnic": "42101-9000000-1", "pin": pin}))["token"]}
+        issued = ok(api.post("/api/portal/login", json={"cnic": "42101-9000000-1", "pin": pin}))["token"]
+        w["portal"] = {"Authorization": "Bearer " + ok(api.post(
+            "/api/portal/pin", headers={"Authorization": "Bearer " + issued},
+            json={"current": pin, "new": "482915"}))["token"]}
         ok(api.post("/api/portal/claims", headers=w["portal"], json={
             "contract_id": contract["id"], "amount": 500, "method": "bank", "reference": "QAREF1"}))
         ids["claim_id"] = ok(api.get("/api/claims", headers=admin))[0]["id"]

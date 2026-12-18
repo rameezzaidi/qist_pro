@@ -5,6 +5,7 @@ backend/*.db
 __pycache__/
 frontend/node_modules/
 backend/backups/
+backend/.doc-key
 *.xlsx
 *.log
 .pytest_cache/

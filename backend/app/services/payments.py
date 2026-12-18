@@ -42,6 +42,25 @@ def lock(db: Session, contract: Contract):
         db.refresh(inst)
 
 
+def allocate(contract: Contract, amount: int) -> list[tuple[Installment, int, int]]:
+    """Which installments a payment clears: oldest first, late fee before principal."""
+    left, out = amount, []
+    for inst in contract.installments:
+        if left <= 0:
+            break
+        fee = min(left, inst.late_fee - inst.late_fee_paid)
+        left -= fee
+        principal = min(left, inst.amount - inst.paid)
+        left -= principal
+        if fee or principal:
+            out.append((inst, fee, principal))
+    return out
+
+
+def part(inst: Installment, on) -> str:
+    return "overdue" if inst.due_date < on else "due today" if inst.due_date == on else "advance"
+
+
 def receive(db: Session, contract: Contract, amount: int, method: str, note: str, user: User) -> Payment:
     """Allocate oldest installment first; its late fee is cleared before its principal."""
     lock(db, contract)
@@ -55,18 +74,10 @@ def receive(db: Session, contract: Contract, amount: int, method: str, note: str
     payment = Payment(tenant_id=contract.tenant_id, branch_id=contract.branch_id, contract_id=contract.id,
                       amount=amount, method=method, note=note, paid_on=today(), received_by=user.id)
     _receipt(db, payment, contract)
-    left = amount
-    for inst in contract.installments:
-        if left <= 0:
-            break
-        fee = min(left, inst.late_fee - inst.late_fee_paid)
-        left -= fee
-        principal = min(left, inst.amount - inst.paid)
-        left -= principal
-        if fee or principal:
-            inst.late_fee_paid += fee
-            inst.paid += principal
-            payment.allocations.append(Allocation(installment_id=inst.id, principal=principal, late_fee=fee))
+    for inst, fee, principal in allocate(contract, amount):
+        inst.late_fee_paid += fee
+        inst.paid += principal
+        payment.allocations.append(Allocation(installment_id=inst.id, principal=principal, late_fee=fee))
         if inst.balance == 0:
             db.query(Reminder).filter(Reminder.installment_id == inst.id, Reminder.status == "pending") \
                 .update({"status": "skipped"})

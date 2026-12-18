@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, fmtDate, iso, rs } from '../api'
-import { Badge, Card, Form, Head, Loading, Modal, Stat, Table, useApp, useData } from '../ui'
+import { Badge, Card, Form, Head, Loading, Modal, Select2, Stat, Table, useApp, useData } from '../ui'
 import Receipt from './Receipt'
 import { ComplaintForm, ReturnForm } from './Service'
 import { Agreement, Documents } from './Docs'
@@ -61,6 +61,19 @@ export function NewSale() {
   const [branchStock, setBranchStock] = useState(null)
   const [values, setValues] = useState(null)
   const [plan, setPlan] = useState(null)
+  const [options, setOptions] = useState(null)
+  const [affordable, setAffordable] = useState('')
+  const patch = useRef(() => {})
+
+  // ready-made plans for this price and down payment
+  useEffect(() => {
+    const price = Number(values?.cash_price), down = Number(values?.down_payment || 0)
+    if (!(price > 0) || down >= price) return setOptions(null)
+    let live = true
+    const timer = setTimeout(() => api('/schedule/options', { method: 'POST', body: { cash_price: price, down_payment: down, frequency: values.frequency || 'monthly' } })
+      .then((o) => live && setOptions(o)).catch(() => live && setOptions(null)), 300)
+    return () => { live = false; clearTimeout(timer) }
+  }, [values?.cash_price, values?.down_payment, values?.frequency])
 
   useEffect(() => {
     if (!values || !(values.cash_price > 0) || !(values.count > 0) || !values.first_due) return setPlan(null)
@@ -103,7 +116,7 @@ export function NewSale() {
           <Card title="Sale details">
             {risk?.blocked && <div className="alert err">⛔ {risk.blocked}</div>}
             {risk?.warnings.map((w) => <div key={w} className="alert">⚠ {w}</div>)}
-            <Form label="Create contract" onChange={setValues}
+            <Form label="Create contract" onChange={setValues} bind={(fn) => { patch.current = fn }}
               derive={(name, val, current) => {
                 if (name === 'count' || name === 'frequency') {
                   const count = Number(name === 'count' ? val : current.count), every = name === 'frequency' ? val : current.frequency
@@ -130,6 +143,39 @@ export function NewSale() {
                 toast(c.status === 'pending' ? `${c.number} sent for admin approval` : `Contract ${c.number} created`); go('/contracts/' + c.id)
               }} />
           </Card>
+          <div className="stack">
+          <Card title="Quick plans">
+            {!options ? <p className="muted">Enter the cash price to see ready-made plans.</p> : (() => {
+              const want = Number(affordable)
+              const best = want > 0 ? options.options.find((o) => o.installment <= want) : null
+              const price = Number(values.cash_price)
+              const pick = (o) => patch.current({ count: o.count, markup_percent: o.markup_percent })
+              return (
+                <>
+                  <div className="chips"><span>Down payment</span>
+                    {[0, 10, 20, 30, 50].map((pc) => {
+                      const amount = Math.round((price * pc) / 100)
+                      return <button key={pc} type="button" className={'chip' + (Number(values.down_payment || 0) === amount ? ' on' : '')}
+                        disabled={amount < options.min_down} onClick={() => patch.current({ down_payment: amount })}>{pc ? pc + '%' : 'None'}</button>
+                    })}
+                  </div>
+                  <label className="afford"><span>Customer can pay per installment (Rs)</span>
+                    <input type="number" min="0" value={affordable} onChange={(e) => setAffordable(e.target.value)} placeholder="e.g. 5000" /></label>
+                  {want > 0 && (best ? <div className="alert ok">✓ Best fit: {best.count} installments of {rs(best.installment)}.
+                    <button type="button" className="btn sm" onClick={() => pick(best)}>Use this plan</button></div>
+                    : <div className="alert">No plan is that low. The lowest is {rs(options.options.at(-1)?.installment)}.</div>)}
+                  <div className="plans">
+                    {options.options.map((o) => (
+                      <button key={o.count} type="button" className={'plan' + (Number(values.count) === o.count ? ' on' : '') + (best?.count === o.count ? ' best' : '')} onClick={() => pick(o)}>
+                        <b>{o.count} × {rs(o.installment)}</b>
+                        <small>{o.markup_percent}% markup · total {rs(o.total)}</small>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )
+            })()}
+          </Card>
           <Card title="Schedule preview">
             {!plan ? <p className="muted">Enter a price to see the installments.</p> : plan.error ? <p className="muted">{plan.error}</p> : (
               <>
@@ -138,6 +184,7 @@ export function NewSale() {
               </>
             )}
           </Card>
+          </div>
         </div>
       )}
     </>
@@ -152,10 +199,8 @@ export function Contracts() {
   return (
     <>
       <Head title="Contracts" sub="Every installment agreement">
-        <select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="">All statuses</option><option value="active">Active</option>
-          <option value="completed">Completed</option><option value="returned">Returned</option><option value="pending">Waiting approval</option><option value="rejected">Rejected</option><option value="cancelled">Cancelled</option>
-        </select>
+        <Select2 label="Status" value={status} onChange={setStatus} options={[['', 'All statuses'], ['active', 'Active'], ['completed', 'Completed'],
+          ['returned', 'Returned'], ['pending', 'Waiting approval'], ['rejected', 'Rejected'], ['cancelled', 'Cancelled']]} />
         <button className="btn" onClick={() => go('/sales/new')}>✚ New sale</button>
       </Head>
       <Card>
@@ -185,10 +230,63 @@ function Settle({ id, onClose, onPaid }) {
   )
 }
 
+
+/** Shows where the money of a payment goes (before saving) or went (afterwards). */
+function Allocation({ data }) {
+  return (
+    <div className="allocation">
+      {data.lines.map((l) => (
+        <div key={l.seq} className="line">
+          <span>#{l.seq} · {fmtDate(l.due_date)} <Badge v={l.part} />{l.late_fee > 0 && ` late fee ${rs(l.late_fee)}`}</span>
+          <b>{rs(l.principal + l.late_fee)}</b>
+        </div>
+      ))}
+      {data.balance_after != null && <div className="line"><span>Balance after this payment</span><b>{rs(data.balance_after)}</b></div>}
+    </div>
+  )
+}
+
+function PayForm({ contract, amount, onSaved }) {
+  const [v, setV] = useState({})
+  const [plan, setPlan] = useState(null)
+  const value = Number(v.amount) || 0
+  useEffect(() => {
+    let live = true
+    setPlan(null)
+    if (value <= 0) return
+    const wait = setTimeout(() => api(`/contracts/${contract}/payments/preview`, { method: 'POST', body: { amount: value } })
+      .then((d) => live && setPlan(d)).catch((e) => live && setPlan({ error: e.message })), 250)
+    return () => { live = false; clearTimeout(wait) }
+  }, [contract, value])
+  return (
+    <Form label="Save & print receipt" initial={{ amount }} onChange={setV}
+      fields={[['amount', 'Amount (Rs)', 'number'],
+        ['method', 'Method', 'select', ['cash', 'bank', 'easypaisa', 'jazzcash', 'card', 'cheque'].map((m) => [m, m])],
+        ['note', 'Note', 'text', null, opt]]}
+      submit={async (body) => onSaved(await api(`/contracts/${contract}/payments`, { method: 'POST', body }))}>
+      {plan && <div className="full">{plan.error ? <div className="alert err">{plan.error}</div> : <Allocation data={plan} />}</div>}
+    </Form>
+  )
+}
+
+function PaymentDetail({ payment, onClose }) {
+  const [d] = useData(`/payments/${payment.id}/allocation`)
+  return (
+    <Modal title={`Allocation of ${payment.receipt_no}`} onClose={onClose}>
+      {!d ? <Loading /> : (
+        <>
+          {d.voided && <div className="alert err">Reversed: {d.void_reason}. The amounts below were taken back.</div>}
+          {d.lines.length ? <Allocation data={d} /> : <p className="muted">Down payment: it is not split over installments.</p>}
+        </>
+      )}
+    </Modal>
+  )
+}
+
 export function ContractView() {
   const go = useNavigate()
   const { id } = useParams()
-  const { user, toast } = useApp()
+  const { user, toast, ask } = useApp()
   const [c, reload] = useData('/contracts/' + id)
   const [modal, setModal] = useState(null)
   const [receipt, setReceipt] = useState(null)
@@ -200,12 +298,12 @@ export function ContractView() {
   const info = c.customer_info
   const reason = [['reason', 'Reason', 'textarea']]
   const decide = async (approve) => {
-    if (!confirm(approve ? 'Approve this sale?' : 'Reject this sale?')) return
+    if (!await ask(approve ? 'This sale will become active and stock will be reduced.' : 'This sale will be rejected and the stock stays free.', { title: approve ? 'Approve this sale?' : 'Reject this sale?', tone: approve ? 'ok' : 'danger', ok: approve ? 'Approve' : 'Reject' })) return
     try { await post(`/contracts/${id}/decide`, { approve }); done(approve ? 'Sale approved' : 'Sale rejected') }
     catch (e) { toast(e.message, 'err') }
   }
   const pin = async () => {
-    if (!confirm('Create a new portal PIN for this customer? Any old PIN stops working.')) return
+    if (!await ask('Any old PIN stops working. The customer must set their own PIN at the next login.', { title: 'Create a new portal PIN?', ok: 'Create PIN' })) return
     try { setModal({ pin: await api(`/customers/${c.customer_id}/portal-pin`, { method: 'POST' }) }) }
     catch (e) { toast(e.message, 'err') }
   }
@@ -261,6 +359,7 @@ export function ContractView() {
           ['', (r) => (
             <div className="row">
               <button className="btn ghost sm" onClick={() => setReceipt(r)}>Receipt</button>
+              <button className="btn ghost sm" onClick={() => setModal({ allocation: r })}>Allocation</button>
               {admin && !r.voided && r.kind === 'installment' &&
                 <button className="btn ghost sm danger" onClick={() => setModal({ void: r.id })}>Void</button>}
               {r.voided && <Badge v="voided" />}
@@ -269,14 +368,11 @@ export function ContractView() {
 
       {modal === 'pay' && (
         <Modal title="Receive payment" onClose={() => setModal(null)}>
-          <p className="muted">Oldest installment is cleared first. Outstanding: {rs(c.outstanding)}</p>
-          <Form label="Save & print receipt" initial={{ amount: nxt?.balance }}
-            fields={[['amount', 'Amount (Rs)', 'number'],
-              ['method', 'Method', 'select', ['cash', 'bank', 'easypaisa', 'jazzcash', 'card', 'cheque'].map((m) => [m, m])],
-              ['note', 'Note', 'text', null, opt]]}
-            submit={async (body) => { const p = await post(`/contracts/${id}/payments`, body); done('Payment saved'); setReceipt(p) }} />
+          <p className="muted">Overdue installments are cleared first, then the current one; anything extra is an advance. Outstanding: {rs(c.outstanding)}</p>
+          <PayForm contract={id} amount={nxt?.balance} onSaved={(p) => { done('Payment saved'); setReceipt(p) }} />
         </Modal>
       )}
+      {modal?.allocation && <PaymentDetail payment={modal.allocation} onClose={() => setModal(null)} />}
       {modal === 'return' && (
         <Modal title="Return request" onClose={() => setModal(null)}>
           <ReturnForm contract={c} onDone={() => setModal(null)} />

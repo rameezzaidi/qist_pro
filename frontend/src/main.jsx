@@ -16,6 +16,8 @@ import { Import, Backups } from './pages/Tools'
 import Portal from './pages/Portal'
 import Serials from './pages/Serials'
 import Profit from './pages/Profit'
+import Accounting from './pages/Accounting'
+import { Confirm, Select2, TopBar } from './ui'
 import Pricing from './pages/Pricing'
 import CustomerProfile from './pages/CustomerProfile'
 import './styles.css'
@@ -42,6 +44,7 @@ const MENU = [
   ['/expenses', 'Expenses', '⇣', ALL, Expenses],
   ['/reports', 'Reports', '▥', ALL, Reports],
   ['/profit', 'Profit & Loss', '◔', ['admin'], Profit],
+  ['/accounting', 'Ledger & Trial Balance', '⚖', ['admin'], Accounting],
   ['/pricing', 'Charges & Due Dates', '％', ['admin'], Pricing],
   ['/branches', 'Branches', '⌂', ['admin'], Branches],
   ['/users', 'Users & Roles', '⚇', ['admin'], Users],
@@ -106,10 +109,7 @@ function Shell({ user, setUser }) {
           <button className="icon-btn menu-btn" onClick={() => setOpen(!open)} aria-label="Menu">☰</button>
           <div className="company">{t ? t.name : 'Software Platform'}</div>
           {t && !t.blocked && user.role !== 'recovery' && (user.role === 'admin' || !user.branch_id ? (
-            <select aria-label="Branch" value={branch} onChange={(e) => setBranch(e.target.value)}>
-              <option value="">All branches</option>
-              {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
+            <Select2 label="Branch" value={branch} onChange={setBranch} options={[['', 'All branches'], ...branches.map((b) => [b.id, b.name])]} />
           ) : <span className="chip">{user.branch_name}</span>)}
           <button className="icon-btn" onClick={toggleTheme} aria-label="Change theme">{theme === 'dark' ? '☀' : '☾'}</button>
           <button className="who" onClick={() => setPwd(true)} title="Change password">
@@ -149,11 +149,17 @@ function Root() {
   const [branches, setBranches] = useState([])
   const [branch, setBranch] = useState('')
 
+  const dismiss = useCallback((id) => setToasts((t) => t.filter((x) => x.id !== id)), [])
   const toast = useCallback((text, kind = 'ok') => {
     const id = Math.random()
-    setToasts((t) => [...t, { id, text, kind }])
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4000)
-  }, [])
+    setToasts((t) => [...t.slice(-3), { id, text, kind }])
+    setTimeout(() => dismiss(id), kind === 'err' ? 6000 : 4000)
+  }, [dismiss])
+
+  // ask('Delete this?', { tone: 'danger', ok: 'Delete' }) -> Promise<boolean>; replaces the browser's confirm()
+  const [question, setQuestion] = useState(null)
+  const ask = useCallback((text, opt = {}) => new Promise((resolve) => setQuestion({ text, ...opt, resolve })), [])
+  const answer = (yes) => { question.resolve(yes); setQuestion(null) }
 
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('qp_theme_v2', theme) }, [theme])
   useEffect(() => { if (user === undefined) api('/auth/me').then(setUser).catch(() => setUser(null)) }, [user])
@@ -166,7 +172,7 @@ function Root() {
   }, [user, reloadBranches])
 
   const ctx = {
-    user, toast, theme, toggleTheme: () => setTheme(theme === 'dark' ? 'light' : 'dark'),
+    user, toast, ask, theme, toggleTheme: () => setTheme(theme === 'dark' ? 'light' : 'dark'),
     branches, branch, setBranch, reloadBranches,
     bq: branch ? `branch_id=${branch}` : '',
   }
@@ -174,7 +180,16 @@ function Root() {
   return (
     <App.Provider value={ctx}>
       {location.pathname.startsWith('/portal') ? <Portal /> : user === undefined ? <Loading /> : user ? <Shell user={user} setUser={setUser} /> : <Login onLogin={setUser} />}
-      <div className="toasts" aria-live="polite">{toasts.map((t) => <div key={t.id} className={'toast ' + t.kind}>{t.text}</div>)}</div>
+      <div className="toasts" aria-live="polite">
+        {toasts.map((t) => (
+          <div key={t.id} className={'toast ' + t.kind} role={t.kind === 'err' ? 'alert' : 'status'} onClick={() => dismiss(t.id)}>
+            <i className="toast-ico">{t.kind === 'err' ? '!' : '✓'}</i><span>{t.text}</span>
+            <em style={{ animationDuration: (t.kind === 'err' ? 6 : 4) + 's' }} />
+          </div>
+        ))}
+      </div>
+      <TopBar />
+      {question && <Confirm q={question} onAnswer={answer} />}
     </App.Provider>
   )
 }

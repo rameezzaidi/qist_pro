@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from ..config import JOB_INTERVAL_MINUTES, now, today
 from ..database import SessionLocal
 from ..models import Contract, Installment, Reminder, Tenant
-from . import backup, notify
+from . import backup, ledger, notify
 
 log = logging.getLogger("qistpro.jobs")
 _lock = threading.Lock()
@@ -110,6 +110,7 @@ def run_all():
         for tenant in db.scalars(select(Tenant).where(Tenant.status == "active", Tenant.expires_at >= today())).all():
             try:
                 run_for_tenant(db, tenant)
+                ledger.sync(db, tenant.id)  # corrections are dated close to when they happened
             except Exception:
                 db.rollback()
                 log.exception("Scheduled job failed for tenant %s", tenant.id)

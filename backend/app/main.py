@@ -10,14 +10,16 @@ from . import models  # noqa: F401  (register tables)
 from .config import BASE_DIR
 from .database import Base, engine, is_sqlite
 from .routers import (auth, company, files, finance, inventory, operations, platform, portal, profit, recovery, sales,
-                      service)
-from .services import english, jobs
+                      service, accounting)
+from .services import crypto, english, jobs
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.write_lock = asyncio.Lock()
     Base.metadata.create_all(engine)
+    crypto.encrypt_existing(engine)
+    crypto.cipher()  # create the key file now, so it can be copied to a safe place
     english.apply()
     stop = None if os.getenv("DISABLE_SCHEDULER") else jobs.start_scheduler()
     yield
@@ -26,7 +28,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="QistPro API", version="1.0", lifespan=lifespan)
-for r in (auth, platform, company, sales, operations, inventory, service, finance, recovery, files, portal, profit):
+for r in (auth, platform, company, sales, operations, inventory, service, finance, recovery, files, portal, profit, accounting):
     app.include_router(r.router)
 
 # these POSTs change nothing in the database, so they never need to wait
@@ -44,6 +46,11 @@ async def one_writer_at_a_time(request: Request, call_next):
         request.app.state.write_lock = asyncio.Lock()
     async with request.app.state.write_lock:
         return await call_next(request)
+
+@app.exception_handler(crypto.WrongKey)
+def wrong_key(_, error):
+    return JSONResponse({"detail": str(error)}, status_code=500)
+
 
 @app.exception_handler(OverflowError)
 @app.exception_handler(DataError)

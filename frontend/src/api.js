@@ -3,7 +3,19 @@ export const token = {
   set: (v) => (v ? localStorage.setItem('qp_token', v) : localStorage.removeItem('qp_token')),
 }
 
-export async function api(path, { method = 'GET', body, auth } = {}) {
+// how many requests are running; the top progress bar listens to this
+let inflight = 0
+const watchers = new Set()
+const tell = () => watchers.forEach((fn) => fn(inflight))
+export const onBusy = (fn) => { watchers.add(fn); return () => watchers.delete(fn) }
+
+export async function api(path, opts) {
+  inflight += 1
+  tell()
+  try { return await send(path, opts) } finally { inflight -= 1; tell() }
+}
+
+async function send(path, { method = 'GET', body, auth } = {}) {
   const bearer = auth ?? token.get()
   const res = await fetch('/api' + path, {
     method,

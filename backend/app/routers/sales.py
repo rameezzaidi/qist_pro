@@ -2,8 +2,8 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import case, func, or_, select
+from sqlalchemy.orm import Session, joinedload, noload
 
 from .. import schemas
 from ..config import today
@@ -77,6 +77,32 @@ def preview(data: schemas.Terms, user: User = Depends(tenant_user), db: Session 
             "rows": [{"seq": s, "due_date": d, "amount": a} for s, d, a in rows]}
 
 
+@router.post("/schedule/options")
+def plan_options(data: schemas.PlanOptionsIn, user: User = Depends(tenant_user), db: Session = Depends(get_db)):
+    """Every ready-made plan (number of installments with the company's markup) so the sale can be settled in one click."""
+    if data.down_payment >= data.cash_price:
+        raise HTTPException(400, "Down payment must be less than the price.")
+    p = pricing.policy(db, user.tenant_id)
+    first = pricing.first_due(p, data.frequency)
+    limit = 120 if user.role == "admin" else p.max_count
+    steps = {"monthly": (1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 18, 24, 30, 36),
+             "fortnightly": (2, 4, 6, 8, 10, 12, 16, 20, 24, 26, 36, 52),
+             "weekly": (4, 8, 12, 16, 20, 26, 39, 52)}[data.frequency]
+    out = []
+    for count in steps:
+        if count > limit:
+            continue
+        markup = pricing.percent(p, count, data.frequency)
+        total = schedule.total_with_markup(data.cash_price, markup, data.down_payment)
+        financed = total - data.down_payment
+        if financed < count:
+            continue
+        rows = schedule.build(financed, count, first, data.frequency)
+        out.append({"count": count, "markup_percent": markup, "total": total, "financed": financed,
+                    "installment": rows[0][2], "last": rows[-1][2], "last_due": rows[-1][1]})
+    return {"first_due": first, "min_down": int(data.cash_price * p.min_down_percent / 100), "options": out}
+
+
 @router.get("/contracts")
 def contracts(branch_id: int | None = None, status: str = "", q: str = "", user: User = Depends(tenant_user),
               db: Session = Depends(get_db)):
@@ -87,7 +113,34 @@ def contracts(branch_id: int | None = None, status: str = "", q: str = "", user:
         like = f"%{q}%"
         query = query.join(Customer).where(or_(Customer.name.ilike(like), Customer.cnic.ilike(like),
                                                Contract.number.ilike(like), Contract.item.ilike(like)))
-    return [contract_out(c) for c in db.scalars(query).all()]
+    contracts = db.scalars(query.options(noload(Contract.installments), noload(Contract.payments))).all()
+    ids = [c.id for c in contracts]
+    # totals come from SQL: loading every installment and payment of every contract is what made this slow
+    owing, overdue, nxt, paid = {}, {}, {}, {}
+    day = today()
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        for cid, due, late, over, first in db.execute(
+                select(Installment.contract_id, func.sum(Installment.amount - Installment.paid),
+                       func.sum(Installment.late_fee - Installment.late_fee_paid),
+                       func.sum(case((Installment.due_date < day, Installment.amount - Installment.paid
+                                      + Installment.late_fee - Installment.late_fee_paid), else_=0)),
+                       func.min(case(((Installment.amount - Installment.paid + Installment.late_fee
+                                       - Installment.late_fee_paid) > 0, Installment.due_date))))
+                .where(Installment.contract_id.in_(part)).group_by(Installment.contract_id)):
+            owing[cid], overdue[cid], nxt[cid] = (due or 0) + (late or 0), over or 0, first
+        paid.update(db.execute(select(Payment.contract_id, func.sum(Payment.amount))
+                               .where(Payment.contract_id.in_(part), Payment.voided.is_(False))
+                               .group_by(Payment.contract_id)).all())
+    out = []
+    for c in contracts:
+        active = c.status == "active"
+        out.append(row(c, "tenant_id") | {
+            "customer": c.customer.name, "phone": c.customer.phone, "branch": c.branch.name,
+            "outstanding": owing.get(c.id, 0) if c.status not in pay.CLOSED else 0,
+            "overdue": overdue.get(c.id, 0) if active else 0, "next_due": nxt.get(c.id) if active else None,
+            "paid_total": paid.get(c.id, 0)})
+    return out
 
 
 def add_installments(contract: Contract, rows, offset=0):
@@ -377,6 +430,34 @@ def installments(start: date | None = None, end: date | None = None, view: str =
 
 
 # ---------- payments ----------
+def allocation_out(rows) -> dict:
+    lines = [{"seq": i.seq, "due_date": i.due_date, "part": kind, "late_fee": fee, "principal": principal}
+             for i, fee, principal, kind in rows]
+    totals = {k: sum(x["principal"] for x in lines if x["part"] == k) for k in ("overdue", "due today", "advance")}
+    return {"lines": lines, "late_fee": sum(x["late_fee"] for x in lines), **totals}
+
+
+@router.post("/contracts/{contract_id}/payments/preview")
+def preview_payment(contract_id: int, data: schemas.PaymentIn, user: User = Depends(tenant_user),
+                    db: Session = Depends(get_db)):
+    c = owned(db, Contract, contract_id, user)
+    if c.status != "active":
+        raise HTTPException(400, f"This contract is {c.status}.")
+    if data.amount > pay.outstanding(c):
+        raise HTTPException(400, f"Amount is more than the outstanding balance (Rs {pay.outstanding(c):,}).")
+    result = allocation_out([(i, f, p, pay.part(i, today())) for i, f, p in pay.allocate(c, data.amount)])
+    return result | {"balance_after": pay.outstanding(c) - data.amount}
+
+
+@router.get("/payments/{payment_id}/allocation")
+def payment_allocation(payment_id: int, user: User = Depends(tenant_user), db: Session = Depends(get_db)):
+    p = owned(db, Payment, payment_id, user)
+    installments = {i.id: i for i in p.contract.installments}
+    rows = [(i, a.late_fee, a.principal, pay.part(i, p.paid_on)) for a in p.allocations
+            if (i := installments.get(a.installment_id))]
+    return allocation_out(rows) | {"voided": p.voided, "void_reason": p.void_reason, "kind": p.kind}
+
+
 @router.post("/contracts/{contract_id}/payments")
 def receive(contract_id: int, data: schemas.PaymentIn, user: User = Depends(tenant_user),
             db: Session = Depends(get_db)):
@@ -393,7 +474,9 @@ def receive(contract_id: int, data: schemas.PaymentIn, user: User = Depends(tena
 @router.get("/payments")
 def payments(start: date | None = None, end: date | None = None, branch_id: int | None = None,
              user: User = Depends(tenant_user), db: Session = Depends(get_db)):
-    q = scope(select(Payment), Payment, user, branch_id).order_by(Payment.id.desc())
+    q = scope(select(Payment), Payment, user, branch_id).order_by(Payment.id.desc()) \
+        .options(joinedload(Payment.contract).joinedload(Contract.customer), joinedload(Payment.contract).joinedload(Contract.branch),
+                 joinedload(Payment.receiver), noload(Payment.allocations), noload(Payment.contract, Contract.installments), noload(Payment.contract, Contract.payments))
     if start:
         q = q.where(Payment.paid_on >= start)
     if end:

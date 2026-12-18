@@ -12,7 +12,7 @@ from ..config import SECRET_KEY, now, today
 from ..database import get_db
 from ..models import (Complaint, ComplaintNote, Contract, Customer, CustomerProfile, PaymentClaim, Tenant, User)
 from ..serializers import row
-from ..services import notify
+from ..services import guard, notify
 from ..services import payments as pay
 from .common import options, owned, profile
 
@@ -28,6 +28,7 @@ def issue_pin(customer_id: int, request: Request, user: User = Depends(security.
     pin = f"{secrets.randbelow(1_000_000):06d}"
     info = profile(db, c)
     info.pin_hash, info.pin_version = security.hash_password(pin), info.pin_version + 1
+    guard.require_change(db, f"portal:{c.cnic}", True)  # the customer replaces the PIN staff have seen
     security.audit(db, user, "portal.pin", c.name)
     db.commit()
     link = str(request.base_url).rstrip("/") + "/portal"
@@ -45,15 +46,20 @@ def login(data: schemas.PortalLogin, request: Request, db: Session = Depends(get
     keys = (f"portal:{data.cnic}", f"portal-ip:{request.client.host}")
     for key in keys:
         security.check_rate(key)
+    guard.check(db, keys[0])
     rows = db.execute(select(Customer, CustomerProfile).join(CustomerProfile, CustomerProfile.customer_id == Customer.id)
                       .where(Customer.cnic == data.cnic, CustomerProfile.pin_hash != "")).all()
     for customer, info in rows:
         if security.verify_password(data.pin, info.pin_hash) and usable(db, customer):
-            token = jwt.encode({"sub": str(customer.id), "v": info.pin_version,
-                                "exp": datetime.now(timezone.utc) + timedelta(hours=2)}, KEY, algorithm="HS256")
-            return {"token": token}
+            token = token_for(customer.id, info.pin_version)
+            guard.clear(db, keys[0])
+            db.commit()
+            return {"token": token, "must_change_pin": guard.must_change(db, keys[0])}
     for key in keys:
         security.record_failure(key)
+    if rows:  # only real accounts are stored, so guessing random CNICs cannot fill the database
+        guard.failed(db, keys[0])
+        db.commit()
     raise HTTPException(400, "CNIC or PIN is incorrect.")
 
 
@@ -69,8 +75,38 @@ def portal_customer(request: Request, db: Session = Depends(get_db)) -> Customer
     return customer
 
 
+def token_for(customer_id: int, version: int) -> str:
+    return jwt.encode({"sub": str(customer_id), "v": version,
+                       "exp": datetime.now(timezone.utc) + timedelta(hours=2)}, KEY, algorithm="HS256")
+
+
+def secured_customer(customer: Customer = Depends(portal_customer), db: Session = Depends(get_db)) -> Customer:
+    if guard.must_change(db, f"portal:{customer.cnic}"):
+        raise HTTPException(403, "Please set your own PIN first.")
+    return customer
+
+
+@router.post("/portal/pin")
+def change_pin(data: schemas.PinChange, customer: Customer = Depends(portal_customer), db: Session = Depends(get_db)):
+    key = f"portal:{customer.cnic}"
+    guard.check(db, key)
+    info = db.get(CustomerProfile, customer.id)
+    if not security.verify_password(data.current, info.pin_hash):
+        guard.failed(db, key)
+        db.commit()
+        raise HTTPException(400, "Current PIN is incorrect.")
+    new = data.new
+    if new == data.current or len(set(new)) == 1 or new in "01234567890 9876543210":
+        raise HTTPException(400, "Choose a PIN that is harder to guess and different from the old one.")
+    info.pin_hash, info.pin_version = security.hash_password(new), info.pin_version + 1
+    guard.require_change(db, key, False)
+    guard.clear(db, key)
+    db.commit()
+    return {"token": token_for(customer.id, info.pin_version)}
+
+
 @router.get("/portal/me")
-def me(customer: Customer = Depends(portal_customer), db: Session = Depends(get_db)):
+def me(customer: Customer = Depends(secured_customer), db: Session = Depends(get_db)):
     company = db.get(Tenant, customer.tenant_id)
     contracts = db.scalars(select(Contract).where(Contract.customer_id == customer.id,
                                                   Contract.status.in_(("active", "completed")))).all()
@@ -105,7 +141,7 @@ def mine(db, contract_id: int, customer: Customer) -> Contract:
 
 
 @router.post("/portal/claims")
-def claim(data: schemas.ClaimIn, customer: Customer = Depends(portal_customer), db: Session = Depends(get_db)):
+def claim(data: schemas.ClaimIn, customer: Customer = Depends(secured_customer), db: Session = Depends(get_db)):
     c = mine(db, data.contract_id, customer)
     if c.status != "active" or data.amount > pay.outstanding(c):
         raise HTTPException(400, "Amount is more than your outstanding balance.")
@@ -118,7 +154,7 @@ def claim(data: schemas.ClaimIn, customer: Customer = Depends(portal_customer), 
 
 
 @router.post("/portal/complaints")
-def complain(data: schemas.PortalComplaint, customer: Customer = Depends(portal_customer),
+def complain(data: schemas.PortalComplaint, customer: Customer = Depends(secured_customer),
              db: Session = Depends(get_db)):
     c = mine(db, data.contract_id, customer)
     waiting = db.scalars(select(Complaint.id).where(Complaint.customer_id == customer.id,

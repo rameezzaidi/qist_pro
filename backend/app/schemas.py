@@ -100,6 +100,12 @@ class Terms(In):
     first_due: date
 
 
+class PlanOptionsIn(In):
+    cash_price: int = Field(gt=0, le=1_000_000_000)
+    down_payment: int = Field(0, ge=0)
+    frequency: Literal["weekly", "fortnightly", "monthly"] = "monthly"
+
+
 class ContractIn(Terms):
     customer_id: int
     product_id: Optional[int] = None
@@ -314,6 +320,11 @@ class SupplierEntryIn(In):
 class PortalLogin(In):
     cnic: str
     pin: str
+
+
+class PinChange(In):
+    current: str
+    new: str = Field(pattern=r"^\d{6}$")
 
 
 class ClaimIn(In):

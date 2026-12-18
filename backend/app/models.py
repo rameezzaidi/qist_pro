@@ -2,11 +2,12 @@
 from datetime import date, datetime
 from typing import Optional
 
-from sqlalchemy import ForeignKey, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .config import now
 from .database import Base
+from .services.crypto import EncryptedBytes
 
 DEFAULT_TEMPLATES = {
     "upcoming": "Dear {name}, your installment of Rs {amount} ({item}) is due on {due_date}. - {company}",
@@ -350,7 +351,7 @@ class Attachment(Base):
     kind: Mapped[str] = mapped_column(String(20))
     filename: Mapped[str] = mapped_column(String(150))
     mime: Mapped[str] = mapped_column(String(40))
-    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    data: Mapped[bytes] = mapped_column(EncryptedBytes, deferred=True)
     uploaded_by: Mapped[str] = mapped_column(String(100))
     at: Mapped[datetime] = mapped_column(default=now)
 
@@ -456,3 +457,34 @@ class ProductUnit(Base):
     product: Mapped[Product] = relationship()
     branch: Mapped[Branch] = relationship()
     contract: Mapped[Optional[Contract]] = relationship()
+
+
+class JournalEntry(Base):
+    """One balanced double-entry voucher. Never edited or deleted: changes are posted as new entries."""
+    __tablename__ = "journal_entries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"), index=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    day: Mapped[date] = mapped_column(index=True)
+    source: Mapped[str] = mapped_column(String(30), index=True)  # e.g. "pay:12"
+    memo: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    lines: Mapped[list["JournalLine"]] = relationship(cascade="all, delete-orphan")
+
+
+class JournalLine(Base):
+    __tablename__ = "journal_lines"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entry_id: Mapped[int] = mapped_column(ForeignKey("journal_entries.id"), index=True)
+    account: Mapped[str] = mapped_column(String(8), index=True)
+    debit: Mapped[int] = mapped_column(default=0)
+    credit: Mapped[int] = mapped_column(default=0)
+
+
+class AuthGuard(Base):
+    """Wrong-password counter that survives a restart, and the "change your PIN" flag."""
+    __tablename__ = "auth_guards"
+    key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    failures: Mapped[int] = mapped_column(default=0)
+    locked_until: Mapped[Optional[datetime]]
+    must_change: Mapped[bool] = mapped_column(default=False)

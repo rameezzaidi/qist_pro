@@ -278,6 +278,12 @@ def test_ten_features(api):
     pin = ok(api.post(f"/api/customers/{cid}/portal-pin", headers=admin))["pin"]
     assert api.post("/api/portal/login", json={"cnic": "42101-9999999-9", "pin": "x"}).status_code == 400
     token = ok(api.post("/api/portal/login", json={"cnic": "42101-9999999-9", "pin": pin}))["token"]
+    first = {"Authorization": "Bearer " + token}
+    assert api.get("/api/portal/me", headers=first).status_code == 403  # must replace the issued PIN
+    for weak in (pin, "111111", "123456"):
+        assert api.post("/api/portal/pin", headers=first, json={"current": pin, "new": weak}).status_code == 400
+    token = ok(api.post("/api/portal/pin", headers=first, json={"current": pin, "new": "482915"}))["token"]
+    assert api.get("/api/portal/me", headers=first).status_code == 401  # old session ends
     portal = {"Authorization": "Bearer " + token}
     assert api.get("/api/customers", headers=portal).status_code == 401  # never a staff token
     assert api.get("/api/portal/me", headers=admin).status_code == 401

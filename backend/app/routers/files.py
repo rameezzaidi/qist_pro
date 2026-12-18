@@ -65,7 +65,11 @@ def own_file(db, file_id: int, user: User) -> Attachment:
 @router.get("/files/{file_id}")
 def download(file_id: int, user: User = Depends(tenant_user), db: Session = Depends(get_db)):
     a = own_file(db, file_id, user)
-    return Response(a.data, media_type=a.mime, headers={"X-Content-Type-Options": "nosniff"})
+    content, mime = a.data, a.mime
+    audit(db, user, "file.view", f"{a.kind} {a.filename}")
+    db.commit()
+    return Response(content, media_type=mime, headers={"X-Content-Type-Options": "nosniff",
+                                                      "Cache-Control": "private, no-store"})
 
 
 @router.delete("/files/{file_id}")
@@ -122,14 +126,23 @@ def save_options(data: schemas.OptionsIn, user: User = Depends(admin_user), db: 
 def backups():
     items = sorted(backup.FOLDER.glob("qistpro-*.db"), reverse=True) if backup.FOLDER.exists() else []
     return {"available": backup.available(),
-            "items": [{"id": p.name, "name": p.name, "size_kb": p.stat().st_size // 1024} for p in items]}
+            "items": [{"id": p.name, "name": p.name, "size_kb": p.stat().st_size // 1024,
+                       "test": backup.last_report(p)} for p in items]}
+
+
+@router.post("/backups/{name}/verify", dependencies=[Depends(super_user)])
+def verify_backup(name: str):
+    if not any(p.name == name for p in backup.FOLDER.glob("qistpro-*.db")):
+        raise HTTPException(404, "Backup not found.")
+    return backup.verify(name)
 
 
 @router.post("/backups", dependencies=[Depends(super_user)])
 def make_backup():
     if not backup.available():
         raise HTTPException(400, "Built-in backup works with SQLite. Use pg_dump for PostgreSQL.")
-    return {"name": backup.create()}
+    name = backup.create()
+    return {"name": name, "test": backup.verify(name)}
 
 
 @router.get("/backups/{name}", dependencies=[Depends(super_user)])

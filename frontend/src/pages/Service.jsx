@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, fmtDate, rs } from '../api'
-import { Badge, Card, Form, Head, Loading, Modal, Table, useApp, useData } from '../ui'
+import { Badge, Card, Form, Head, Loading, Modal, Select2, Table, useApp, useData } from '../ui'
 
 const opt = { required: false }
 const CATEGORIES = ['product', 'warranty', 'service', 'payment', 'staff', 'other'].map((v) => [v, v[0].toUpperCase() + v.slice(1)])
@@ -60,10 +60,8 @@ export function Returns() {
       {modal?.type === 'new' && (
         <Modal title="New return" onClose={() => setModal(null)}>
           <label className="pick"><span>Contract</span>
-            <select value={pick} onChange={(e) => setPick(e.target.value)}>
-              <option value="">Select a contract…</option>
-              {returnable.map((c) => <option key={c.id} value={c.id}>{c.number} — {c.customer} — {c.item}</option>)}
-            </select>
+            <Select2 label="Contract" value={pick} onChange={setPick} placeholder="Select a contract…"
+              options={[['', 'Select a contract…'], ...returnable.map((c) => [c.id, `${c.number} — ${c.customer} — ${c.item}`])]} />
           </label>
           {chosen && <ReturnForm key={chosen.id} contract={chosen} onDone={() => { setModal(null); reload() }} />}
         </Modal>

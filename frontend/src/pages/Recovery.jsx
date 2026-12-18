@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, fmtDate, iso, rs } from '../api'
-import { Badge, Card, Form, Head, Loading, Modal, Stat, Table, useApp, useData } from '../ui'
+import { Badge, Card, Form, Head, Loading, Modal, Select2, Stat, Table, useApp, useData } from '../ui'
 import Receipt from './Receipt'
 
 const opt = { required: false }
@@ -55,10 +55,8 @@ export function Defaulters() {
           ['Guarantor', (r) => <>{r.guarantor_name || '—'}<small>{r.guarantor_phone}</small></>],
           ['Last follow-up', (r) => <div className="msg">{r.last_note || '—'}{r.promise_date && <small className={r.broken_promise ? 'bad' : ''}>Promise {fmtDate(r.promise_date)}{r.broken_promise && ' — broken'}</small>}</div>],
           ['Officer', (r) => admin ? (
-            <select aria-label="Recovery officer" value={r.officer_id || ''} onChange={(e) => assign(r, e.target.value)}>
-              <option value="">Not assigned</option>
-              {officers(r.branch_id).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-            </select>) : r.officer || '—'],
+            <Select2 small label="Recovery officer" value={r.officer_id || ''} onChange={(v) => assign(r, v)}
+              options={[['', 'Not assigned'], ...officers(r.branch_id).map((o) => [o.id, o.name])]} />) : r.officer || '—'],
           ['', (r) => (
             <div className="row">
               <button className="btn sm" onClick={() => setModal({ type: 'follow', r })}>Follow-up</button>
@@ -116,7 +114,7 @@ export function Field() {
 }
 
 function FieldCustomer({ id, onBack }) {
-  const { toast } = useApp()
+  const { toast, ask } = useApp()
   const [c, reload] = useData('/field/customers/' + id)
   const [receipt, setReceipt] = useState(null)
   if (!c) return <Loading />
@@ -133,7 +131,7 @@ function FieldCustomer({ id, onBack }) {
           {x.installments.map((i) => <div key={i.id} className="line"><span>{fmtDate(i.due_date)} <Badge v={i.status} /></span><b>{rs(i.balance)}</b></div>)}
           <Form label="Collect cash" initial={{ amount: x.installments[0]?.balance }} fields={[['amount', 'Amount received (Rs)', 'number']]}
             submit={async (b) => {
-              if (!confirm(`Receive ${rs(b.amount)} cash from ${c.name}?`)) return
+              if (!await ask(`${rs(b.amount)} will be recorded as cash received from ${c.name}.`, { title: 'Collect this cash?', tone: 'ok', ok: 'Yes, collected' })) return
               const p = await api('/field/collect', { method: 'POST', body: { contract_id: x.id, amount: b.amount, ...(await locate()) } })
               toast('Payment saved'); setReceipt(p); reload()
             }} />

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, saveFile, toBase64 } from '../api'
-import { Card, Head, Table, useApp, useData } from '../ui'
+import { Badge, Card, Head, Modal, Table, useApp, useData } from '../ui'
 
 export function Import() {
   const { toast } = useApp()
@@ -44,19 +44,36 @@ export function Import() {
 export function Backups() {
   const { toast } = useApp()
   const [d, reload] = useData('/backups')
+  const [report, setReport] = useState(null)
+  const test = async (name) => {
+    try { setReport({ name, ...await api(`/backups/${name}/verify`, { method: 'POST' }) }); reload() } catch (e) { toast(e.message, 'err') }
+  }
   return (
     <>
-      <Head title="Database Backup" sub="Made automatically once a day while the server runs. The last 14 are kept.">
+      <Head title="Database Backup" sub="Made and restore-tested automatically once a day while the server runs. The last 14 are kept.">
         <button className="btn" onClick={async () => {
-          try { await api('/backups', { method: 'POST' }); toast('Backup created'); reload() } catch (e) { toast(e.message, 'err') }
+          try {
+            const r = await api('/backups', { method: 'POST' })
+            toast(r.test.ok ? 'Backup created and restore test passed' : 'Backup created but the restore test FAILED', r.test.ok ? undefined : 'err'); reload()
+          } catch (e) { toast(e.message, 'err') }
         }}>✚ Backup now</button>
       </Head>
       <Card>
         {d && !d.available && <p className="muted">This server uses PostgreSQL: use pg_dump or your host's backups.</p>}
         <Table rows={d?.items} empty="No backup yet." columns={[['File', (r) => <b>{r.name}</b>], ['Size', (r) => r.size_kb + ' KB'],
-          ['', (r) => <button className="btn ghost sm" onClick={() => saveFile('/backups/' + r.name, r.name).catch((e) => toast(e.message, 'err'))}>Download</button>]]} />
-        <p className="muted">Keep a copy on another computer or USB too. A backup on the same disk does not protect against disk failure.</p>
+          ['Restore test', (r) => (r.test ? <><Badge v={r.test.ok ? 'passed' : 'failed'} /><small>{r.test.at}</small></> : 'Not tested')],
+          ['', (r) => <div className="row">
+            <button className="btn ghost sm" onClick={() => test(r.name)}>Test restore</button>
+            <button className="btn ghost sm" onClick={() => saveFile('/backups/' + r.name, r.name).catch((e) => toast(e.message, 'err'))}>Download</button></div>]]} />
+        <p className="muted">Keep a copy on another computer or USB too, together with the file backend/.doc-key (without it, uploaded documents cannot be opened). A backup on the same disk does not protect against disk failure.</p>
+        <p className="muted">To restore: stop the app, then run "python restore.py" in the backend folder.</p>
       </Card>
+      {report && (
+        <Modal title={`Restore test: ${report.ok ? 'passed' : 'FAILED'}`} onClose={() => setReport(null)}>
+          <p className="muted">{report.name} was restored into an empty database and checked.</p>
+          {report.checks.map((c) => <div key={c.check} className="line"><span>{c.ok ? '✓' : '✕'} {c.check}</span><b className={c.ok ? 'good' : 'bad'}>{c.detail}</b></div>)}
+        </Modal>
+      )}
     </>
   )
 }

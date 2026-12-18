@@ -97,3 +97,23 @@ Menu: **Charges & Due Dates**. Markup ka tareeqa (ek dafa % ya har mahine %), in
 minimum down payment, due ka din, late fee, grace days, settlement discount aur approval limit.
 Staff ko markup ya first due date badalne se roka ja sakta hai. Ye rules nayi sales par lagte hain.
 Purane contract par admin **Change markup** aur installment ke samne **Change date** istemal kare (reason lazmi).
+
+## Accounting, security and restore testing
+
+- **Ledger & Trial Balance** (admin): double-entry vouchers are posted automatically from sales, receipts, voids, returns, cancellations, stock, supplier entries, expenses and cash closing. Old entries are never edited; changes appear as correcting entries. Existing data is posted on first use. There is no manual journal voucher or opening cash/bank balance entry yet.
+- **Contract profit**: cost, principal, markup, collected, outstanding and realized profit (in proportion to money collected).
+- **Payment allocation**: a preview before saving and a breakdown on every receipt. Overdue first, then due today, then advance. Amounts above the outstanding balance are refused.
+- **Security**: uploaded documents are encrypted; 5 wrong passwords or PINs lock an account for 15 minutes; a customer must replace the PIN issued by the shop; logins and document views are in the audit log.
+- **Backups**: each daily backup is restored into an empty database and checked. To restore one, stop the app and run `python restore.py` inside `backend`.
+
+**Important:** `backend/.doc-key` is created on first start. Copy it to a safe place, separately from the database. Without it, uploaded documents cannot be opened.
+
+## Message boxes aur Quick plans
+- Browser ke alert/confirm ki jagah animated message boxes (`ask()` aur toasts). Naye confirm ke liye `const { ask } = useApp()` istemal karein.
+- New Sale par "Quick plans": price aur down payment likhte hi har qist-plan (kitni qistein, markup, total) ready milta hai. Down payment 10/20/30/50% ek click mein, aur "Customer can pay per installment" likhne par kam se kam qistein wala plan khud chun lena.
+
+## Dropdowns and loaders (v10)
+- Every dropdown is a searchable Select2-style list (type to filter, arrow keys + Enter, Esc to close).
+- Tables show shimmering placeholder rows with a spinner until data arrives; a thin progress bar runs at the top while any request is in flight.
+- Tables use a Crystal Reports style grid: bordered cells, steel-blue header, row numbers, alternate row shading and a footer band with record count and page.
+- The loader is animated (orbiting rings, pulsing logo, progress line) and tables show placeholder rows while loading.

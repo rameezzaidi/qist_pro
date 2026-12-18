@@ -10,8 +10,12 @@ export default function Portal() {
   const [auth, setAuth] = useState(() => sessionStorage.getItem(KEY) || '')
   const [d, setData] = useState(null)
   const out = useCallback(() => { sessionStorage.removeItem(KEY); setAuth(''); setData(null) }, [])
+  const [changePin, setChangePin] = useState(false)
   const load = useCallback(() => auth && api('/portal/me', { auth }).then(setData)
-    .catch((e) => { toast(e.message, 'err'); if (e.status === 401) out() }), [auth, toast, out])
+    .catch((e) => {
+      if (e.status === 403) return setChangePin(true) // the PIN issued by the shop must be replaced first
+      toast(e.message, 'err'); if (e.status === 401) out()
+    }), [auth, toast, out])
   useEffect(() => { load() }, [load])
 
   if (!auth) {
@@ -29,6 +33,23 @@ export default function Portal() {
       </div>
     )
   }
+  if (changePin) {
+    return (
+      <div className="portal">
+        <div className="row between"><div className="logo big"><i>Q</i> QistPro</div>
+          <button className="btn ghost sm" onClick={() => { setChangePin(false); out() }}>{d ? 'Sign out' : 'Cancel'}</button></div>
+        <Card title="Set your own PIN">
+          <Form label="Save PIN" fields={[['current', 'Current PIN', 'password'], ['new', 'New 6-digit PIN', 'password'], ['again', 'New PIN again', 'password']]}
+            submit={async ({ current, new: pin, again }) => {
+              if (pin !== again) throw new Error('The two new PINs do not match')
+              const r = await api('/portal/pin', { method: 'POST', body: { current, new: pin }, auth })
+              sessionStorage.setItem(KEY, r.token); setChangePin(false); setAuth(r.token); toast('PIN changed')
+            }} />
+          <p className="muted">Only you should know this PIN.</p>
+        </Card>
+      </div>
+    )
+  }
   if (!d) return <Loading />
   const post = async (url, body, msg) => { await api(url, { method: 'POST', body, auth }); toast(msg); load() }
   const active = d.contracts.filter((c) => c.status === 'active')
@@ -36,7 +57,8 @@ export default function Portal() {
   return (
     <div className="portal">
       <div className="row between"><div><h1>{d.name}</h1><small>{d.company.name} · {d.company.phone}</small></div>
-        <button className="btn ghost sm" onClick={out}>Sign out</button></div>
+        <div className="row"><button className="btn ghost sm" onClick={() => setChangePin(true)}>Change PIN</button>
+          <button className="btn ghost sm" onClick={out}>Sign out</button></div></div>
       {d.contracts.map((c) => (
         <Card key={c.id} title={`${c.item} · ${c.number}`} extra={<Badge v={c.status} />}>
           <div className="summary"><span>Total<b>{rs(c.total)}</b></span><span>Outstanding<b>{rs(c.outstanding)}</b></span></div>

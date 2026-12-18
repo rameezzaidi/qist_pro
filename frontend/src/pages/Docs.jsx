@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { api, fetchBlob, fmtDate, rs, toBase64 } from '../api'
-import { Card, Loading, Modal, useApp, useData } from '../ui'
+import { Card, Loading, Modal, Select2, useApp, useData } from '../ui'
 
 const KINDS = [['photo', 'Customer photo'], ['cnic_front', 'CNIC front'], ['cnic_back', 'CNIC back'],
   ['guarantor_cnic', 'Guarantor CNIC'], ['agreement', 'Signed agreement'], ['other', 'Other']]
 
 export function Documents({ customerId }) {
-  const { toast, user } = useApp()
+  const { toast, ask, user } = useApp()
   const [rows, reload] = useData(`/customers/${customerId}/files`)
   const [kind, setKind] = useState('cnic_front')
   const [view, setView] = useState(null)
@@ -23,9 +23,7 @@ export function Documents({ customerId }) {
   return (
     <Card title="Documents" extra={(
       <div className="row">
-        <select aria-label="Document type" value={kind} onChange={(e) => setKind(e.target.value)}>
-          {KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-        </select>
+        <Select2 label="Document type" value={kind} onChange={setKind} options={KINDS} />
         <label className="btn sm">⇡ Upload<input type="file" accept="image/jpeg,image/png,application/pdf" onChange={upload} hidden /></label>
       </div>)}>
       {!rows ? <Loading /> : !rows.length ? <p className="muted">No documents yet. JPG, PNG or PDF up to 3 MB.</p> : (
@@ -35,7 +33,7 @@ export function Documents({ customerId }) {
               <b>{KINDS.find((k) => k[0] === f.kind)?.[1]}</b><small>{f.filename} · {fmtDate(f.at)}</small>
               <div className="row">
                 <button type="button" className="btn ghost sm" onClick={() => run(async () => setView({ url: URL.createObjectURL(await fetchBlob('/files/' + f.id)), ...f }))}>View</button>
-                {user.role === 'admin' && <button type="button" className="btn ghost sm danger" onClick={() => confirm('Delete this document?') && run(() => api('/files/' + f.id, { method: 'DELETE' }), 'Deleted')}>Delete</button>}
+                {user.role === 'admin' && <button type="button" className="btn ghost sm danger" onClick={async () => await ask('This document will be removed for good.', { title: 'Delete this document?', tone: 'danger', ok: 'Delete' }) && run(() => api('/files/' + f.id, { method: 'DELETE' }), 'Deleted')}>Delete</button>}
               </div>
             </div>
           ))}
