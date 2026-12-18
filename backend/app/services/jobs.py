@@ -101,9 +101,10 @@ def run_for_tenant(db: Session, tenant: Tenant) -> dict:
         return result
 
 
-def run_all():
+def run_all(with_backup: bool = True):
     try:
-        backup.daily()
+        if with_backup:
+            backup.daily()
     except Exception:
         log.exception("Automatic backup failed")
     with SessionLocal() as db:

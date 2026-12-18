@@ -47,6 +47,16 @@ async def one_writer_at_a_time(request: Request, call_next):
     async with request.app.state.write_lock:
         return await call_next(request)
 
+@app.get("/api/cron/run", include_in_schema=False)
+def cron(request: Request):
+    """Called by Vercel Cron (no background thread on serverless). Needs CRON_SECRET."""
+    secret = os.getenv("CRON_SECRET", "")
+    if not secret or request.headers.get("authorization") != f"Bearer {secret}":
+        raise HTTPException(401, "Not allowed")
+    jobs.run_all(with_backup=False)
+    return {"ok": True}
+
+
 @app.exception_handler(crypto.WrongKey)
 def wrong_key(_, error):
     return JSONResponse({"detail": str(error)}, status_code=500)

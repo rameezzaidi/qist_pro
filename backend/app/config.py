@@ -25,11 +25,25 @@ def _secret():
         return os.environ["SECRET_KEY"]
     path = BASE_DIR / ".secret"
     if not path.exists():
-        path.write_text(secrets.token_hex(32))
+        try:
+            path.write_text(secrets.token_hex(32))
+        except OSError:  # read-only host such as Vercel
+            raise RuntimeError("Set the SECRET_KEY environment variable (this host cannot store files).")
     return path.read_text().strip()
 
 
-DATABASE_URL = os.getenv("DATABASE_URL") or f"sqlite:///{(BASE_DIR / 'qistpro.db').as_posix()}"
+def _database_url() -> str:
+    url = (os.getenv("DATABASE_URL") or "").strip()
+    if not url:
+        return f"sqlite:///{(BASE_DIR / 'qistpro.db').as_posix()}"
+    # Neon / Heroku style addresses; use the psycopg 3 driver
+    for old in ("postgres://", "postgresql://"):
+        if url.startswith(old):
+            return "postgresql+psycopg://" + url[len(old):]
+    return url
+
+
+DATABASE_URL = _database_url()
 SECRET_KEY = _secret()
 TIMEZONE = os.getenv("TIMEZONE") or "Asia/Karachi"
 JOB_INTERVAL_MINUTES = int(os.getenv("JOB_INTERVAL_MINUTES") or 60)

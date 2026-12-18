@@ -117,3 +117,9 @@ Purane contract par admin **Change markup** aur installment ke samne **Change da
 - Tables show shimmering placeholder rows with a spinner until data arrives; a thin progress bar runs at the top while any request is in flight.
 - Tables use a Crystal Reports style grid: bordered cells, steel-blue header, row numbers, alternate row shading and a footer band with record count and page.
 - The loader is animated (orbiting rings, pulsing logo, progress line) and tables show placeholder rows while loading.
+
+## Live deployment (Vercel + Neon)
+Two Vercel projects from this repo: `backend` (FastAPI, root directory `backend`) and `frontend` (Vite, root directory `frontend`).
+Backend environment variables: `DATABASE_URL` (Neon address), `SECRET_KEY`, `DOC_KEY` (keep a copy: it decrypts uploaded documents), `CRON_SECRET`, `DISABLE_SCHEDULER=1`.
+Frontend: in `frontend/vercel.json` replace `BACKEND-URL` with the backend's Vercel domain.
+Automatic jobs (late fees, reminders, ledger) run through Vercel Cron (`backend/vercel.json`, daily). File backups are for SQLite only; on Neon use its built-in point-in-time restore.

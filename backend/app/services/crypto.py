@@ -28,6 +28,8 @@ def cipher() -> Fernet:
                         f.write(Fernet.generate_key())
                 except FileExistsError:
                     pass
+                except OSError:  # read-only host such as Vercel
+                    raise WrongKey("Set the DOC_KEY environment variable (this host cannot store the key file).")
             key = KEY_FILE.read_text().strip()
         _cipher = Fernet(key)
     return _cipher

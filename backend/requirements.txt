@@ -7,5 +7,4 @@ httpx>=0.27
 tzdata
 openpyxl>=3.1
 cryptography>=42
-# PostgreSQL use karna ho to:
-# psycopg[binary]>=3.1
+psycopg[binary]>=3.1   # PostgreSQL (Neon)
